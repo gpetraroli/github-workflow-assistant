@@ -8,6 +8,7 @@ class Issue:
     """An open GitHub issue, excluding pull requests."""
 
     number: int
+    repository: str
     title: str
     body: str | None
     html_url: str

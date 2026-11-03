@@ -16,7 +16,7 @@ _TIMEOUT_SECONDS = 30
 
 
 class GitHubClient:
-    """Client for reading a repository through the GitHub REST API."""
+    """Client for reading a repository and commenting on its issues."""
 
     def __init__(self, token: str) -> None:
         if not token or not token.strip():
@@ -30,6 +30,7 @@ class GitHubClient:
         are returned.
         """
         owner, name = self._parse_repository(repository)
+        repository_name = f"{owner}/{name}"
         params: dict[str, str | int] = {
             "state": "open",
             "per_page": _PER_PAGE,
@@ -49,10 +50,24 @@ class GitHubClient:
             if not isinstance(payload, list):
                 raise GitHubApiError(200, "expected a list of issues", url)
             issues.extend(
-                self._to_issue(item) for item in payload if "pull_request" not in item
+                self._to_issue(item, repository_name)
+                for item in payload
+                if "pull_request" not in item
             )
             url = next_url
         return issues
+
+    def post_solution(self, issue: Issue, solution: str) -> None:
+        """Comment on an issue with a proposed solution."""
+        if not solution or not solution.strip():
+            raise ValueError("solution must be non-empty")
+
+        owner, name = self._parse_repository(issue.repository)
+        url = (
+            f"{_API_ROOT}/repos/{urllib.parse.quote(owner)}/"
+            f"{urllib.parse.quote(name)}/issues/{issue.number}/comments"
+        )
+        self._request_json(url, method="POST", payload={"body": solution})
 
     @staticmethod
     def _parse_repository(repository: str) -> tuple[str, str]:
@@ -72,20 +87,30 @@ class GitHubClient:
         return owner, name
 
     def _get_json(self, url: str) -> tuple[object, str | None]:
-        request = urllib.request.Request(
-            url,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "Authorization": f"Bearer {self._token}",
-                "User-Agent": "github-workflow-assistant",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-            method="GET",
-        )
+        return self._request_json(url)
+
+    def _request_json(
+        self,
+        url: str,
+        *,
+        method: str = "GET",
+        payload: dict[str, str] | None = None,
+    ) -> tuple[object, str | None]:
+        data = None if payload is None else json.dumps(payload).encode()
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {self._token}",
+            "User-Agent": "github-workflow-assistant",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
-                payload = json.load(response)
-                return payload, self._next_url(response.headers.get("Link"))
+                body = response.read()
+                parsed = json.loads(body) if body else None
+                return parsed, self._next_url(response.headers.get("Link"))
         except urllib.error.HTTPError as error:
             raise GitHubApiError(error.code, self._error_message(error), url) from error
         except urllib.error.URLError as error:
@@ -122,7 +147,7 @@ class GitHubClient:
         return raw
 
     @staticmethod
-    def _to_issue(item: object) -> Issue:
+    def _to_issue(item: object, repository: str) -> Issue:
         if not isinstance(item, dict):
             raise GitHubApiError(200, "expected each issue to be an object", _API_ROOT)
         user = item.get("user")
@@ -135,6 +160,7 @@ class GitHubClient:
         body = item.get("body")
         return Issue(
             number=int(item["number"]),
+            repository=repository,
             title=str(item.get("title") or ""),
             body=body if isinstance(body, str) else None,
             html_url=str(item.get("html_url") or ""),
