@@ -23,21 +23,19 @@ class GitHubClient:
             raise ValueError("token must be a non-empty GitHub token")
         self._token = token
 
-    def fetch_open_issues(self, repository: str, tag: str | None = None) -> list[Issue]:
-        """Return every open issue in a repository, excluding pull requests.
+    def fetch_open_issues_by_tag(self, repository: str, tag: str) -> list[Issue]:
+        """Return open issues with ``tag``, excluding pull requests."""
+        if not tag or not tag.strip():
+            raise ValueError("tag must be a non-empty label")
 
-        ``tag`` is a GitHub label. When it is set, only issues with that label
-        are returned.
-        """
         owner, name = self._parse_repository(repository)
         repository_name = f"{owner}/{name}"
         params: dict[str, str | int] = {
             "state": "open",
             "per_page": _PER_PAGE,
             "page": 1,
+            "labels": tag.strip(),
         }
-        if tag and tag.strip():
-            params["labels"] = tag.strip()
         query = urllib.parse.urlencode(params)
         url = (
             f"{_API_ROOT}/repos/{urllib.parse.quote(owner)}/"

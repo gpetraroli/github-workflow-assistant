@@ -28,8 +28,8 @@ def main() -> None:
 
     client = GitHubClient(settings.github_token)
     try:
-        issues = client.fetch_open_issues(
-            args.repository, tag=settings.ready_for_analysis
+        issues = client.fetch_open_issues_by_tag(
+            args.repository, settings.ready_for_analysis
         )
     except (GitHubApiError, ValueError) as error:
         print(error, file=sys.stderr)
