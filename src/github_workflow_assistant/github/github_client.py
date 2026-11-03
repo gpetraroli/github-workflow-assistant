@@ -57,17 +57,41 @@ class GitHubClient:
             url = next_url
         return issues
 
-    def post_solution(self, issue: Issue, solution: str) -> None:
-        """Comment on an issue with a proposed solution."""
+    def post_solution(
+        self,
+        issue: Issue,
+        solution: str,
+        *,
+        remove_tag: str,
+        add_tag: str,
+    ) -> None:
+        """Comment on an issue, add ``add_tag``, and remove ``remove_tag``."""
         if not solution or not solution.strip():
             raise ValueError("solution must be non-empty")
+        if not remove_tag.strip() or not add_tag.strip():
+            raise ValueError("remove_tag and add_tag must be non-empty")
+        if remove_tag.strip() == add_tag.strip():
+            raise ValueError("remove_tag and add_tag must be different")
 
         owner, name = self._parse_repository(issue.repository)
-        url = (
+        issue_url = (
             f"{_API_ROOT}/repos/{urllib.parse.quote(owner)}/"
-            f"{urllib.parse.quote(name)}/issues/{issue.number}/comments"
+            f"{urllib.parse.quote(name)}/issues/{issue.number}"
         )
-        self._request_json(url, method="POST", payload={"body": solution})
+        self._request_json(
+            f"{issue_url}/comments",
+            method="POST",
+            payload={"body": solution},
+        )
+        self._request_json(
+            f"{issue_url}/labels",
+            method="POST",
+            payload={"labels": [add_tag.strip()]},
+        )
+        self._request_json(
+            f"{issue_url}/labels/{urllib.parse.quote(remove_tag.strip(), safe='')}",
+            method="DELETE",
+        )
 
     @staticmethod
     def _parse_repository(repository: str) -> tuple[str, str]:
@@ -94,7 +118,7 @@ class GitHubClient:
         url: str,
         *,
         method: str = "GET",
-        payload: dict[str, str] | None = None,
+        payload: dict[str, object] | None = None,
     ) -> tuple[object, str | None]:
         data = None if payload is None else json.dumps(payload).encode()
         headers = {

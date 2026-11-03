@@ -1,4 +1,4 @@
-"""Load tag and GitHub token from settings.yaml."""
+"""Load workflow labels and the GitHub token from settings.yaml."""
 
 from __future__ import annotations
 
@@ -13,11 +13,12 @@ class Settings:
     """Values read from settings.yaml."""
 
     github_token: str
-    tag: str | None
+    ready_for_analysis: str
+    ready_for_solution_review: str
 
 
 def load_settings(path: Path | None = None) -> Settings:
-    """Return the tag and GitHub token from ``settings.yaml``."""
+    """Return the token and workflow labels from ``settings.yaml``."""
     file = path or Path("settings.yaml")
     if not file.is_file():
         raise ValueError("settings.yaml is missing")
@@ -26,22 +27,31 @@ def load_settings(path: Path | None = None) -> Settings:
         loaded = yaml.safe_load(handle)
 
     if not isinstance(loaded, dict):
-        raise ValueError("settings.yaml must contain github_token and tag")
+        raise ValueError(
+            "settings.yaml must contain github_token, ready_for_analysis, "
+            "and ready_for_solution_review"
+        )
 
-    github_token = _optional_text(loaded.get("github_token"), "github_token")
-    if github_token is None:
-        raise ValueError("github_token in settings.yaml must be a non-empty string")
+    ready_for_analysis = _required_text(
+        loaded.get("ready_for_analysis"), "ready_for_analysis"
+    )
+    ready_for_solution_review = _required_text(
+        loaded.get("ready_for_solution_review"), "ready_for_solution_review"
+    )
+    if ready_for_analysis == ready_for_solution_review:
+        raise ValueError(
+            "ready_for_analysis and ready_for_solution_review in settings.yaml "
+            "must be different"
+        )
 
     return Settings(
-        github_token=github_token,
-        tag=_optional_text(loaded.get("tag"), "tag"),
+        github_token=_required_text(loaded.get("github_token"), "github_token"),
+        ready_for_analysis=ready_for_analysis,
+        ready_for_solution_review=ready_for_solution_review,
     )
 
 
-def _optional_text(value: object, key: str) -> str | None:
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ValueError(f"{key} in settings.yaml must be a string")
-    text = value.strip()
-    return text or None
+def _required_text(value: object, key: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{key} in settings.yaml must be a non-empty string")
+    return value.strip()

@@ -9,11 +9,18 @@ from github_workflow_assistant.github.github_client import GitHubClient
 from github_workflow_assistant.github.models import Issue
 
 
-def analyze_issue(issue: Issue, client: GitHubClient, workspace: str) -> str:
-    """Analyze an issue and post the proposed solution with the GitHub client.
+def analyze_issue(
+    issue: Issue,
+    client: GitHubClient,
+    workspace: str,
+    *,
+    remove_tag: str,
+    add_tag: str,
+) -> str:
+    """Analyze an issue and publish the proposed solution with the GitHub client.
 
     ``workspace`` is the local checkout the agent reads. The agent writes the
-    solution, and ``client`` posts that text as an issue comment.
+    solution. ``client`` posts it, adds ``add_tag``, and removes ``remove_tag``.
     """
     if not workspace or not os.path.isdir(workspace):
         raise ValueError(f"workspace must be an existing directory: {workspace}")
@@ -27,7 +34,7 @@ def analyze_issue(issue: Issue, client: GitHubClient, workspace: str) -> str:
         stdout=subprocess.PIPE,
     )
     solution = result.stdout.decode().strip()
-    client.post_solution(issue, solution)
+    client.post_solution(issue, solution, remove_tag=remove_tag, add_tag=add_tag)
     return solution
 
 

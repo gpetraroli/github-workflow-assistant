@@ -28,22 +28,27 @@ def main() -> None:
 
     client = GitHubClient(settings.github_token)
     try:
-        issues = client.fetch_open_issues(args.repository, tag=settings.tag)
+        issues = client.fetch_open_issues(
+            args.repository, tag=settings.ready_for_analysis
+        )
     except (GitHubApiError, ValueError) as error:
         print(error, file=sys.stderr)
         raise SystemExit(1) from error
 
     if not issues:
-        if settings.tag:
-            print(f"No open issues with tag {settings.tag}.")
-        else:
-            print("No open issues.")
+        print(f"No open issues with label {settings.ready_for_analysis}.")
         return
 
     for issue in issues:
         print(f"Analyzing #{issue.number} {issue.title}", file=sys.stderr)
         try:
-            analyze_issue(issue, client, args.workspace)
+            analyze_issue(
+                issue,
+                client,
+                args.workspace,
+                remove_tag=settings.ready_for_analysis,
+                add_tag=settings.ready_for_solution_review,
+            )
         except (GitHubApiError, ValueError, subprocess.CalledProcessError) as error:
             print(f"#{issue.number}: {error}", file=sys.stderr)
             raise SystemExit(1) from error
