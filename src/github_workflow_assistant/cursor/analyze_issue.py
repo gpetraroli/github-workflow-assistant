@@ -9,16 +9,19 @@ from github_workflow_assistant.github.github_client import GitHubClient
 from github_workflow_assistant.github.models import Issue
 
 
-def analyze_issue(issue: Issue, client: GitHubClient) -> str:
+def analyze_issue(issue: Issue, client: GitHubClient, workspace: str) -> str:
     """Analyze an issue and post the proposed solution with the GitHub client.
 
-    The agent inspects the repository and writes the solution. ``client`` posts
-    that text as an issue comment.
+    ``workspace`` is the local checkout the agent reads. The agent writes the
+    solution, and ``client`` posts that text as an issue comment.
     """
+    if not workspace or not os.path.isdir(workspace):
+        raise ValueError(f"workspace must be an existing directory: {workspace}")
+
     env = os.environ.copy()
     prompt = _prompt(issue)
     result = subprocess.run(
-        ["agent", "--yolo", "-p", prompt],
+        ["agent", "--workspace", workspace, "--yolo", "-p", prompt],
         env=env,
         check=True,
         stdout=subprocess.PIPE,
