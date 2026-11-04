@@ -71,24 +71,85 @@ class GitHubClient:
         if remove_tag.strip() == add_tag.strip():
             raise ValueError("remove_tag and add_tag must be different")
 
-        owner, name = self._parse_repository(issue.repository)
-        issue_url = (
-            f"{_API_ROOT}/repos/{urllib.parse.quote(owner)}/"
-            f"{urllib.parse.quote(name)}/issues/{issue.number}"
-        )
         self._request_json(
-            f"{issue_url}/comments",
+            f"{self._issue_url(issue.repository, issue.number)}/comments",
             method="POST",
             payload={"body": solution},
         )
-        self._request_json(
-            f"{issue_url}/labels",
-            method="POST",
-            payload={"labels": [add_tag.strip()]},
+        self.add_label(issue.repository, issue.number, add_tag)
+        self.remove_label(issue.repository, issue.number, remove_tag)
+
+    def fetch_comments(self, issue: Issue) -> list[str]:
+        """Return the comment bodies on an issue, oldest first."""
+        query = urllib.parse.urlencode({"per_page": _PER_PAGE, "page": 1})
+        url: str | None = (
+            f"{self._issue_url(issue.repository, issue.number)}/comments?{query}"
         )
+        comments: list[str] = []
+        while url is not None:
+            payload, next_url = self._get_json(url)
+            if not isinstance(payload, list):
+                raise GitHubApiError(200, "expected a list of comments", url)
+            comments.extend(
+                item["body"]
+                for item in payload
+                if isinstance(item, dict) and isinstance(item.get("body"), str)
+            )
+            url = next_url
+        return comments
+
+    def create_pull_request(
+        self,
+        repository: str,
+        *,
+        title: str,
+        body: str,
+        head: str,
+        base: str,
+        label: str,
+    ) -> str:
+        """Open a pull request and add ``label`` to it. Return the pull request URL."""
+        owner, name = self._parse_repository(repository)
+        url = (
+            f"{_API_ROOT}/repos/{urllib.parse.quote(owner)}/"
+            f"{urllib.parse.quote(name)}/pulls"
+        )
+        payload, _ = self._request_json(
+            url,
+            method="POST",
+            payload={"title": title, "body": body, "head": head, "base": base},
+        )
+        if not isinstance(payload, dict) or not isinstance(payload.get("number"), int):
+            raise GitHubApiError(200, "expected a pull request", url)
+        self.add_label(repository, payload["number"], label)
+        html_url = payload.get("html_url")
+        return html_url if isinstance(html_url, str) else ""
+
+    def add_label(self, repository: str, number: int, label: str) -> None:
+        """Add a label to an issue or pull request."""
+        if not label or not label.strip():
+            raise ValueError("label must be non-empty")
         self._request_json(
-            f"{issue_url}/labels/{urllib.parse.quote(remove_tag.strip(), safe='')}",
+            f"{self._issue_url(repository, number)}/labels",
+            method="POST",
+            payload={"labels": [label.strip()]},
+        )
+
+    def remove_label(self, repository: str, number: int, label: str) -> None:
+        """Remove a label from an issue or pull request."""
+        if not label or not label.strip():
+            raise ValueError("label must be non-empty")
+        name = urllib.parse.quote(label.strip(), safe="")
+        self._request_json(
+            f"{self._issue_url(repository, number)}/labels/{name}",
             method="DELETE",
+        )
+
+    def _issue_url(self, repository: str, number: int) -> str:
+        owner, name = self._parse_repository(repository)
+        return (
+            f"{_API_ROOT}/repos/{urllib.parse.quote(owner)}/"
+            f"{urllib.parse.quote(name)}/issues/{number}"
         )
 
     @staticmethod

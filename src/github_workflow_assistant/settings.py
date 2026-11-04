@@ -15,6 +15,9 @@ class Settings:
     github_token: str
     ready_for_analysis: str
     ready_for_solution_review: str
+    ready_for_development: str
+    ready_for_review: str
+    base_branch: str
 
 
 def load_settings(path: Path | None = None) -> Settings:
@@ -29,7 +32,8 @@ def load_settings(path: Path | None = None) -> Settings:
     if not isinstance(loaded, dict):
         raise ValueError(
             "settings.yaml must contain github_token, ready_for_analysis, "
-            "and ready_for_solution_review"
+            "ready_for_solution_review, ready_for_development, ready_for_review, "
+            "and base_branch"
         )
 
     ready_for_analysis = _required_text(
@@ -38,17 +42,48 @@ def load_settings(path: Path | None = None) -> Settings:
     ready_for_solution_review = _required_text(
         loaded.get("ready_for_solution_review"), "ready_for_solution_review"
     )
-    if ready_for_analysis == ready_for_solution_review:
-        raise ValueError(
-            "ready_for_analysis and ready_for_solution_review in settings.yaml "
-            "must be different"
-        )
+    ready_for_development = _required_text(
+        loaded.get("ready_for_development"), "ready_for_development"
+    )
+    ready_for_review = _required_text(loaded.get("ready_for_review"), "ready_for_review")
+    base_branch = _required_branch(loaded.get("base_branch"))
+    _require_different(
+        "ready_for_analysis",
+        ready_for_analysis,
+        "ready_for_solution_review",
+        ready_for_solution_review,
+    )
+    _require_different(
+        "ready_for_development",
+        ready_for_development,
+        "ready_for_review",
+        ready_for_review,
+    )
 
     return Settings(
         github_token=_required_text(loaded.get("github_token"), "github_token"),
         ready_for_analysis=ready_for_analysis,
         ready_for_solution_review=ready_for_solution_review,
+        ready_for_development=ready_for_development,
+        ready_for_review=ready_for_review,
+        base_branch=base_branch,
     )
+
+
+def _require_different(
+    first_key: str, first: str, second_key: str, second: str
+) -> None:
+    if first == second:
+        raise ValueError(
+            f"{first_key} and {second_key} in settings.yaml must be different"
+        )
+
+
+def _required_branch(value: object) -> str:
+    branch = _required_text(value, "base_branch")
+    if any(character.isspace() for character in branch) or ".." in branch:
+        raise ValueError("base_branch in settings.yaml must be a branch name")
+    return branch
 
 
 def _required_text(value: object, key: str) -> str:
