@@ -21,30 +21,16 @@ class GitHubClient:
 
     def fetch_open_issues_by_tag(self, repository: str, tag: str) -> list[Issue]:
         """Return open issues with ``tag``, excluding pull requests."""
-        owner, name = self._parse_repository(repository)
-        repository_name = f"{owner}/{name}"
-        params: dict[str, str | int] = {
-            "state": "open",
-            "per_page": _PER_PAGE,
-            "page": 1,
-            "labels": tag.strip(),
-        }
-        query = urllib.parse.urlencode(params)
-        url = (
-            f"{_API_ROOT}/repos/{urllib.parse.quote(owner)}/"
-            f"{urllib.parse.quote(name)}/issues?{query}"
+        query = urllib.parse.urlencode(
+            {"state": "open", "per_page": _PER_PAGE, "labels": tag}
         )
-
-        issues: list[Issue] = []
-        while url is not None:
-            payload, next_url = self._get_json(url)
-            issues.extend(
-                self._to_issue(item, repository_name)
-                for item in payload
-                if "pull_request" not in item
-            )
-            url = next_url
-        return issues
+        url = f"{self._repo(repository)}/issues?{query}"
+        return [
+            _to_issue(item, repository)
+            for page in self._pages(url)
+            for item in page
+            if "pull_request" not in item
+        ]
 
     def post_solution(
         self,
@@ -55,8 +41,8 @@ class GitHubClient:
         add_tag: str,
     ) -> None:
         """Comment on an issue, add ``add_tag``, and remove ``remove_tag``."""
-        self._request_json(
-            f"{self._issue_url(issue.repository, issue.number)}/comments",
+        self._request(
+            f"{self._issue(issue)}/comments",
             method="POST",
             payload={"body": solution},
         )
@@ -65,20 +51,9 @@ class GitHubClient:
 
     def fetch_comments(self, issue: Issue) -> list[str]:
         """Return the comment bodies on an issue, oldest first."""
-        query = urllib.parse.urlencode({"per_page": _PER_PAGE, "page": 1})
-        url: str | None = (
-            f"{self._issue_url(issue.repository, issue.number)}/comments?{query}"
-        )
-        comments: list[str] = []
-        while url is not None:
-            payload, next_url = self._get_json(url)
-            comments.extend(
-                item["body"]
-                for item in payload
-                if isinstance(item, dict) and isinstance(item.get("body"), str)
-            )
-            url = next_url
-        return comments
+        query = urllib.parse.urlencode({"per_page": _PER_PAGE})
+        url = f"{self._issue(issue)}/comments?{query}"
+        return [item["body"] for page in self._pages(url) for item in page if item.get("body")]
 
     def create_pull_request(
         self,
@@ -91,13 +66,8 @@ class GitHubClient:
         label: str,
     ) -> str:
         """Open a pull request and add ``label`` to it. Return the pull request URL."""
-        owner, name = self._parse_repository(repository)
-        url = (
-            f"{_API_ROOT}/repos/{urllib.parse.quote(owner)}/"
-            f"{urllib.parse.quote(name)}/pulls"
-        )
-        payload, _ = self._request_json(
-            url,
+        payload, _ = self._request(
+            f"{self._repo(repository)}/pulls",
             method="POST",
             payload={"title": title, "body": body, "head": head, "base": base},
         )
@@ -106,44 +76,35 @@ class GitHubClient:
 
     def add_label(self, repository: str, number: int, label: str) -> None:
         """Add a label to an issue or pull request."""
-        self._request_json(
-            f"{self._issue_url(repository, number)}/labels",
+        self._request(
+            f"{self._repo(repository)}/issues/{number}/labels",
             method="POST",
-            payload={"labels": [label.strip()]},
+            payload={"labels": [label]},
         )
 
     def remove_label(self, repository: str, number: int, label: str) -> None:
         """Remove a label from an issue or pull request."""
-        name = urllib.parse.quote(label.strip(), safe="")
-        self._request_json(
-            f"{self._issue_url(repository, number)}/labels/{name}",
+        name = urllib.parse.quote(label, safe="")
+        self._request(
+            f"{self._repo(repository)}/issues/{number}/labels/{name}",
             method="DELETE",
         )
 
-    def _issue_url(self, repository: str, number: int) -> str:
-        owner, name = self._parse_repository(repository)
-        return (
-            f"{_API_ROOT}/repos/{urllib.parse.quote(owner)}/"
-            f"{urllib.parse.quote(name)}/issues/{number}"
-        )
+    def _repo(self, repository: str) -> str:
+        owner, name = repository.split("/", maxsplit=1)
+        return f"{_API_ROOT}/repos/{owner}/{name}"
 
-    @staticmethod
-    def _parse_repository(repository: str) -> tuple[str, str]:
-        value = repository.strip().removesuffix(".git").strip("/")
-        if value.startswith("https://github.com/"):
-            value = value.removeprefix("https://github.com/")
-        elif value.startswith("http://github.com/"):
-            value = value.removeprefix("http://github.com/")
-        elif value.startswith("git@github.com:"):
-            value = value.removeprefix("git@github.com:")
+    def _issue(self, issue: Issue) -> str:
+        return f"{self._repo(issue.repository)}/issues/{issue.number}"
 
-        owner, _, name = value.partition("/")
-        return owner, name
+    def _pages(self, url: str | None) -> list[list]:
+        pages = []
+        while url is not None:
+            payload, url = self._request(url)
+            pages.append(payload)
+        return pages
 
-    def _get_json(self, url: str) -> tuple[object, str | None]:
-        return self._request_json(url)
-
-    def _request_json(
+    def _request(
         self,
         url: str,
         *,
@@ -163,42 +124,30 @@ class GitHubClient:
         with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
             body = response.read()
             parsed = json.loads(body) if body else None
-            return parsed, self._next_url(response.headers.get("Link"))
+            return parsed, _next_url(response.headers.get("Link"))
 
-    @staticmethod
-    def _next_url(link_header: str | None) -> str | None:
-        if not link_header:
-            return None
-        for part in link_header.split(","):
-            segments = [segment.strip() for segment in part.split(";")]
-            if not segments or not segments[0].startswith("<"):
-                continue
-            url = segments[0][1:-1]
-            for segment in segments[1:]:
-                key, _, value = segment.partition("=")
-                if key.strip() == "rel" and value.strip().strip('"') == "next":
-                    return url
+
+def _next_url(link_header: str | None) -> str | None:
+    if not link_header:
         return None
+    for part in link_header.split(","):
+        if 'rel="next"' not in part:
+            continue
+        return part.split(";", maxsplit=1)[0].strip()[1:-1]
+    return None
 
-    @staticmethod
-    def _to_issue(item: object, repository: str) -> Issue:
-        user = item.get("user")
-        author = user.get("login") if isinstance(user, dict) else None
-        labels = tuple(
-            label["name"]
-            for label in item.get("labels", [])
-            if isinstance(label, dict) and isinstance(label.get("name"), str)
-        )
-        body = item.get("body")
-        return Issue(
-            number=int(item["number"]),
-            repository=repository,
-            title=str(item.get("title") or ""),
-            body=body if isinstance(body, str) else None,
-            html_url=str(item.get("html_url") or ""),
-            author=author if isinstance(author, str) else None,
-            labels=labels,
-            created_at=str(item.get("created_at") or ""),
-            updated_at=str(item.get("updated_at") or ""),
-            comments=int(item.get("comments") or 0),
-        )
+
+def _to_issue(item: dict, repository: str) -> Issue:
+    user = item.get("user") or {}
+    return Issue(
+        number=item["number"],
+        repository=repository,
+        title=item.get("title") or "",
+        body=item.get("body"),
+        html_url=item.get("html_url") or "",
+        author=user.get("login"),
+        labels=tuple(label["name"] for label in item.get("labels", [])),
+        created_at=item.get("created_at") or "",
+        updated_at=item.get("updated_at") or "",
+        comments=item.get("comments") or 0,
+    )
