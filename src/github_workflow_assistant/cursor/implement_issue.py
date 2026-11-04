@@ -31,7 +31,9 @@ def _prompt(issue: Issue, comments: list[str]) -> str:
     return f"""Implement the proposed solution for this GitHub issue on the current git branch.
 
 The issue belongs to `{issue.repository}`. Change only this repository.
-Commit the implementation with a message that starts with `Implement #{issue.number}`.
+Make atomic commits: each commit contains one logical change and leaves the project working.
+Start every commit message with `Implement #{issue.number}`.
+Do not squash the work into one commit.
 Do not push, open a pull request, comment on GitHub, or change git configuration.
 
 Issue: {issue.html_url}
