@@ -10,8 +10,6 @@ class GitWorkspace:
     """A local checkout where an issue is implemented and pushed."""
 
     def __init__(self, path: str) -> None:
-        if not path or not os.path.isdir(path):
-            raise ValueError(f"workspace must be an existing directory: {path}")
         self._path = path
 
     def start_issue_branch(self, issue_number: int, base_branch: str) -> str:
@@ -22,9 +20,7 @@ class GitWorkspace:
         """
         branch = f"issue-{issue_number}"
         self._run(["git", "fetch", "origin"])
-        checkout = self._run(["git", "checkout", base_branch], check=False)
-        if checkout.returncode != 0:
-            self._run(["git", "checkout", "--track", f"origin/{base_branch}"])
+        self._run(["git", "checkout", base_branch])
         self._run(["git", "merge", "--ff-only", f"origin/{base_branch}"])
         self._run(["git", "checkout", "-b", branch])
         return branch
@@ -48,22 +44,13 @@ class GitWorkspace:
         self,
         args: list[str],
         *,
-        check: bool = True,
         capture: bool = False,
         env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        result = subprocess.run(
+        return subprocess.run(
             args,
             cwd=self._path,
-            check=False,
-            capture_output=capture or not check,
+            capture_output=capture,
             text=True,
             env=env,
         )
-        if check and result.returncode != 0:
-            detail = (result.stderr or result.stdout).strip()
-            message = " ".join(args)
-            if detail:
-                message = f"{message}: {detail}"
-            raise RuntimeError(message)
-        return result

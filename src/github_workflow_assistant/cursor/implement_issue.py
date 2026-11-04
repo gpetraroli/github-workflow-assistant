@@ -15,15 +15,11 @@ def implement_issue(issue: Issue, client: GitHubClient, workspace: str) -> None:
     The agent edits the current branch and commits. It does not push or open
     a pull request.
     """
-    if not workspace or not os.path.isdir(workspace):
-        raise ValueError(f"workspace must be an existing directory: {workspace}")
-
     comments = client.fetch_comments(issue)
     prompt = _prompt(issue, comments)
     subprocess.run(
         ["agent", "--workspace", workspace, "--yolo", "-p", prompt],
         env=os.environ.copy(),
-        check=True,
         stdout=subprocess.PIPE,
     )
 

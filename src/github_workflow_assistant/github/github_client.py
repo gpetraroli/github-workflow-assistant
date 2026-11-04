@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import json
-import urllib.error
 import urllib.parse
 import urllib.request
 
-from github_workflow_assistant.github.exceptions import GitHubApiError
 from github_workflow_assistant.github.models import Issue
 
 _API_ROOT = "https://api.github.com"
@@ -19,15 +17,10 @@ class GitHubClient:
     """Client for reading a repository and commenting on its issues."""
 
     def __init__(self, token: str) -> None:
-        if not token or not token.strip():
-            raise ValueError("token must be a non-empty GitHub token")
         self._token = token
 
     def fetch_open_issues_by_tag(self, repository: str, tag: str) -> list[Issue]:
         """Return open issues with ``tag``, excluding pull requests."""
-        if not tag or not tag.strip():
-            raise ValueError("tag must be a non-empty label")
-
         owner, name = self._parse_repository(repository)
         repository_name = f"{owner}/{name}"
         params: dict[str, str | int] = {
@@ -45,8 +38,6 @@ class GitHubClient:
         issues: list[Issue] = []
         while url is not None:
             payload, next_url = self._get_json(url)
-            if not isinstance(payload, list):
-                raise GitHubApiError(200, "expected a list of issues", url)
             issues.extend(
                 self._to_issue(item, repository_name)
                 for item in payload
@@ -64,13 +55,6 @@ class GitHubClient:
         add_tag: str,
     ) -> None:
         """Comment on an issue, add ``add_tag``, and remove ``remove_tag``."""
-        if not solution or not solution.strip():
-            raise ValueError("solution must be non-empty")
-        if not remove_tag.strip() or not add_tag.strip():
-            raise ValueError("remove_tag and add_tag must be non-empty")
-        if remove_tag.strip() == add_tag.strip():
-            raise ValueError("remove_tag and add_tag must be different")
-
         self._request_json(
             f"{self._issue_url(issue.repository, issue.number)}/comments",
             method="POST",
@@ -88,8 +72,6 @@ class GitHubClient:
         comments: list[str] = []
         while url is not None:
             payload, next_url = self._get_json(url)
-            if not isinstance(payload, list):
-                raise GitHubApiError(200, "expected a list of comments", url)
             comments.extend(
                 item["body"]
                 for item in payload
@@ -119,16 +101,11 @@ class GitHubClient:
             method="POST",
             payload={"title": title, "body": body, "head": head, "base": base},
         )
-        if not isinstance(payload, dict) or not isinstance(payload.get("number"), int):
-            raise GitHubApiError(200, "expected a pull request", url)
         self.add_label(repository, payload["number"], label)
-        html_url = payload.get("html_url")
-        return html_url if isinstance(html_url, str) else ""
+        return payload["html_url"]
 
     def add_label(self, repository: str, number: int, label: str) -> None:
         """Add a label to an issue or pull request."""
-        if not label or not label.strip():
-            raise ValueError("label must be non-empty")
         self._request_json(
             f"{self._issue_url(repository, number)}/labels",
             method="POST",
@@ -137,8 +114,6 @@ class GitHubClient:
 
     def remove_label(self, repository: str, number: int, label: str) -> None:
         """Remove a label from an issue or pull request."""
-        if not label or not label.strip():
-            raise ValueError("label must be non-empty")
         name = urllib.parse.quote(label.strip(), safe="")
         self._request_json(
             f"{self._issue_url(repository, number)}/labels/{name}",
@@ -162,11 +137,7 @@ class GitHubClient:
         elif value.startswith("git@github.com:"):
             value = value.removeprefix("git@github.com:")
 
-        owner, separator, name = value.partition("/")
-        if not separator or not owner or not name or "/" in name:
-            raise ValueError(
-                "repository must be 'owner/name', for example 'octocat/Hello-World'"
-            )
+        owner, _, name = value.partition("/")
         return owner, name
 
     def _get_json(self, url: str) -> tuple[object, str | None]:
@@ -189,15 +160,10 @@ class GitHubClient:
         if data is not None:
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
-                body = response.read()
-                parsed = json.loads(body) if body else None
-                return parsed, self._next_url(response.headers.get("Link"))
-        except urllib.error.HTTPError as error:
-            raise GitHubApiError(error.code, self._error_message(error), url) from error
-        except urllib.error.URLError as error:
-            raise GitHubApiError(0, str(error.reason), url) from error
+        with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
+            body = response.read()
+            parsed = json.loads(body) if body else None
+            return parsed, self._next_url(response.headers.get("Link"))
 
     @staticmethod
     def _next_url(link_header: str | None) -> str | None:
@@ -215,24 +181,7 @@ class GitHubClient:
         return None
 
     @staticmethod
-    def _error_message(error: urllib.error.HTTPError) -> str:
-        raw = error.read().decode("utf-8", errors="replace").strip()
-        if not raw:
-            return error.reason or "request failed"
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError:
-            return raw
-        if isinstance(payload, dict):
-            message = payload.get("message")
-            if isinstance(message, str) and message:
-                return message
-        return raw
-
-    @staticmethod
     def _to_issue(item: object, repository: str) -> Issue:
-        if not isinstance(item, dict):
-            raise GitHubApiError(200, "expected each issue to be an object", _API_ROOT)
         user = item.get("user")
         author = user.get("login") if isinstance(user, dict) else None
         labels = tuple(

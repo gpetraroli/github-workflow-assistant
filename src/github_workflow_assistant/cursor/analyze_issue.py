@@ -22,15 +22,11 @@ def analyze_issue(
     ``workspace`` is the local checkout the agent reads. The agent writes the
     solution. ``client`` posts it, adds ``add_tag``, and removes ``remove_tag``.
     """
-    if not workspace or not os.path.isdir(workspace):
-        raise ValueError(f"workspace must be an existing directory: {workspace}")
-
     env = os.environ.copy()
     prompt = _prompt(issue)
     result = subprocess.run(
         ["agent", "--workspace", workspace, "--yolo", "-p", prompt],
         env=env,
-        check=True,
         stdout=subprocess.PIPE,
     )
     solution = result.stdout.decode().strip()
