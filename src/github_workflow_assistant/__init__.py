@@ -70,7 +70,9 @@ def _implement_ready_issues(
     for issue in issues:
         print(f"Implementing #{issue.number} {issue.title}")
 
-        branch = git.start_issue_branch(issue.number, settings.base_branch)
+        branch = git.start_issue_branch(
+            issue.number, issue.title, settings.base_branch
+        )
 
         implement_issue(issue, client, workspace)
 

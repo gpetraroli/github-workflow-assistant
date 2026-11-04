@@ -3,7 +3,16 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
+
+
+def _branch_name(issue_number: int, issue_title: str) -> str:
+    """Return ``<number>-<slug>``, for example ``1-add-expiration-date-to-the-todo``."""
+    slug = re.sub(r"[^a-z0-9]+", "-", issue_title.lower()).strip("-")
+    if not slug:
+        return str(issue_number)
+    return f"{issue_number}-{slug}"
 
 
 class GitWorkspace:
@@ -12,13 +21,16 @@ class GitWorkspace:
     def __init__(self, path: str) -> None:
         self._path = path
 
-    def start_issue_branch(self, issue_number: int, base_branch: str) -> str:
+    def start_issue_branch(
+        self, issue_number: int, issue_title: str, base_branch: str
+    ) -> str:
         """Check out ``base_branch`` at origin and create a branch for the issue.
 
-        The commands are ``git fetch origin``, ``git checkout <base>``,
+        The branch is ``<number>-<slugified title>``. The commands are
+        ``git fetch origin``, ``git checkout <base>``,
         ``git merge --ff-only origin/<base>``, then ``git checkout -b``.
         """
-        branch = f"issue-{issue_number}"
+        branch = _branch_name(issue_number, issue_title)
         self._run(["git", "fetch", "origin"])
         self._run(["git", "checkout", base_branch])
         self._run(["git", "merge", "--ff-only", f"origin/{base_branch}"])
