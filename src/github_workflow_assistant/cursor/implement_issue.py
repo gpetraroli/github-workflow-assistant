@@ -28,8 +28,9 @@ def _prompt(issue: Issue, comments: list[str]) -> str:
     labels = ", ".join(issue.labels) if issue.labels else "none"
     body = issue.body or "(no description)"
     discussion = "\n\n".join(comments) if comments else "(no comments)"
-    return f"""Implement the proposed solution for this GitHub issue on the current git branch.
 
+    return f"""Implement the proposed solution for this GitHub issue on the current git branch.
+    
 The issue belongs to `{issue.repository}`. Change only this repository.
 Make atomic commits: each commit contains one logical change and leaves the project working.
 Start every commit message with `Implement #{issue.number}`.
@@ -47,4 +48,5 @@ Body:
 
 Comments:
 {discussion}
-"""
+    """
+    
