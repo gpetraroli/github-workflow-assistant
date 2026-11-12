@@ -15,6 +15,7 @@ On every run it does two passes:
 - The Cursor agent CLI (`agent`) on your `PATH`
 - A GitHub token that can read issues, post comments, manage labels, push branches, and open pull requests on the target repository
 - A local clone of that repository
+- That clone trusted in Cursor. Open the checkout in Cursor and trust the folder. The agent does not run in an untrusted workspace.
 
 ## Install
 
@@ -56,7 +57,7 @@ Create those four labels on the target repository. Names in the file must match 
 uv run github-workflow-assistant owner/name --workspace /path/to/checkout
 ```
 
-`owner/name` is the GitHub repository. `--workspace` is the local clone the agent reads and edits. `settings.yaml` is loaded from the current directory, which can be different from the workspace.
+`owner/name` is the GitHub repository. `--workspace` is the local clone the agent reads and edits. Cursor must already trust that directory: open the checkout in Cursor and trust the folder before the first run. `settings.yaml` is loaded from the current directory, which can be different from the workspace.
 
 ### Analysis
 
