@@ -1,11 +1,12 @@
 # github-workflow-assistant
 
-Moves labeled GitHub issues through analysis and implementation. For each matching issue it runs the Cursor agent against a local checkout, then updates GitHub.
+Moves labeled GitHub issues through analysis, implementation, and review. For each matching issue it runs the Cursor agent against a local checkout, then updates GitHub. After a pull request is opened, Claude Code reviews it.
 
-On every run it does two passes:
+On every run it does three passes:
 
 1. **Analysis.** Open issues labeled `ai-ready-for-analysis` are read in the local checkout. The agent writes a proposed solution. That text is posted as an issue comment, `ai-ready-for-analysis` is removed, and `human-ready-for-solution-review` is added.
-2. **Implementation.** Open issues labeled `ai-ready-for-development` are implemented on a new branch cut from the configured base branch. The agent reads the issue and its comments, makes atomic commits, and the tool pushes the branch and opens a pull request. `ai-ready-for-development` is removed and `human-ready-for-review` is added to both the issue and the pull request.
+2. **Implementation.** Open issues labeled `ai-ready-for-development` are implemented on a new branch cut from the configured base branch. The agent reads the issue and its comments, makes atomic commits, and the tool pushes the branch and opens a pull request. `ai-ready-for-development` is removed and `ai-ready-for-review` is added to both the issue and the pull request.
+3. **Review.** Open pull requests labeled `ai-ready-for-review` are checked out in the local workspace. Claude Code writes a review. That text is posted as a pull request review comment, `ai-ready-for-review` is removed, and `human-ready-for-review` is added to the pull request and the linked issue.
 
 ## Prerequisites
 
@@ -13,7 +14,8 @@ On every run it does two passes:
 - [uv](https://docs.astral.sh/uv/)
 - Git
 - The Cursor agent CLI (`agent`) on your `PATH`
-- A GitHub token that can read issues, post comments, manage labels, push branches, and open pull requests on the target repository
+- The Claude Code CLI (`claude`) on your `PATH`, already signed in
+- A GitHub token that can read issues, post comments, post pull request reviews, manage labels, push branches, and open pull requests on the target repository
 - A local clone of that repository
 - That clone trusted in Cursor. Open the checkout in Cursor and trust the folder. The agent does not run in an untrusted workspace.
 
@@ -36,6 +38,7 @@ github_token: ghp_your_token
 ai_ready_for_analysis: ai-ready-for-analysis
 human_ready_for_solution_review: human-ready-for-solution-review
 ai_ready_for_development: ai-ready-for-development
+ai_ready_for_review: ai-ready-for-review
 human_ready_for_review: human-ready-for-review
 base_branch: main
 ```
@@ -46,10 +49,11 @@ base_branch: main
 | `ai_ready_for_analysis` | Label that selects issues for the AI to analyze (`ai-ready-for-analysis`) |
 | `human_ready_for_solution_review` | Label applied after a solution comment is posted, for a human to review (`human-ready-for-solution-review`) |
 | `ai_ready_for_development` | Label that selects issues for the AI to implement (`ai-ready-for-development`) |
-| `human_ready_for_review` | Label applied to the issue and the new pull request after implementation, for a human to review (`human-ready-for-review`) |
+| `ai_ready_for_review` | Label applied to the issue and the new pull request after implementation. Selects pull requests for Claude Code to review (`ai-ready-for-review`) |
+| `human_ready_for_review` | Label applied to the issue and the pull request after the AI review is published, for a human to review (`human-ready-for-review`) |
 | `base_branch` | Branch the implementation branch is cut from. It must exist on `origin` |
 
-Create those four labels on the target repository. Names in the file must match the labels exactly.
+Create those five labels on the target repository. Names in the file must match the labels exactly.
 
 ## Run
 
@@ -79,9 +83,28 @@ Issues that are open and carry `ai_ready_for_development` are handled next. For 
 2. Creates a branch named `<number>-<slug>`, for example `12-add-expiration-date`.
 3. Runs the Cursor agent in the workspace. The prompt includes the issue body and existing comments. The agent commits on the current branch. Each commit message starts with `Implement #<number>`.
 4. Pushes the branch to `origin`.
-5. Opens a pull request into `base_branch` with the issue title, a body that links the issue, and the `human_ready_for_review` label.
-6. Adds `human_ready_for_review` to the issue and removes `ai_ready_for_development`.
+5. Opens a pull request into `base_branch` with the issue title, a body that links the issue, and the `ai_ready_for_review` label.
+6. Adds `ai_ready_for_review` to the issue and removes `ai_ready_for_development`.
 
 The pull request URL is printed when the issue is done.
 
 The workspace checkout is left on the last issue branch the tool created. Start from a clean tree on the base branch so the fast-forward and the agent's commits are the only changes.
+
+### Review
+
+Pull requests that are open and carry `ai_ready_for_review` are handled after implementation. For each pull request the tool:
+
+1. Fetches the head branch from `origin` and checks it out.
+2. Runs Claude Code in the workspace. The prompt includes the pull request title, body, URL, and base branch. Claude inspects the current branch against that base and writes only the review. It does not post to GitHub.
+
+```bash
+claude -p <prompt> --permission-mode bypassPermissions --output-format text
+```
+
+3. Posts the reply as a pull request review comment.
+4. Adds `human_ready_for_review` to the pull request and removes `ai_ready_for_review`.
+5. When the pull request body contains `Implements #<number>`, makes the same label swap on that issue.
+
+If Claude exits with an error or writes nothing, the tool prints the failure and leaves `ai_ready_for_review` in place.
+
+The review pass checks out each pull request branch, so start from a clean tree. The workspace checkout is left on the last pull request branch that was reviewed.

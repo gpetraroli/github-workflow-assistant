@@ -1,5 +1,7 @@
 import argparse
+import re
 
+from github_workflow_assistant.claude import review_pull_request
 from github_workflow_assistant.cursor import analyze_issue, implement_issue
 from github_workflow_assistant.git_workspace import GitWorkspace
 from github_workflow_assistant.github import GitHubClient
@@ -11,8 +13,8 @@ __all__ = ["GitHubClient", "main"]
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Analyze issues ready for analysis, and implement issues ready for "
-            "development."
+            "Analyze issues ready for analysis, implement issues ready for "
+            "development, and review pull requests ready for review."
         )
     )
 
@@ -31,6 +33,7 @@ def main() -> None:
 
     _analyze_ready_issues(client, args.repository, args.workspace, settings)
     _implement_ready_issues(client, args.repository, args.workspace, settings)
+    _review_ready_pull_requests(client, args.repository, args.workspace, settings)
 
 
 def _analyze_ready_issues(
@@ -84,13 +87,63 @@ def _implement_ready_issues(
             body=f"Implements #{issue.number}.\n\n{issue.html_url}",
             head=branch,
             base=settings.base_branch,
-            label=settings.human_ready_for_review,
+            label=settings.ai_ready_for_review,
         )
 
-        client.add_label(issue.repository, issue.number, settings.human_ready_for_review)
+        client.add_label(issue.repository, issue.number, settings.ai_ready_for_review)
 
         client.remove_label(
             issue.repository, issue.number, settings.ai_ready_for_development
         )
 
         print(pull_request)
+
+
+def _review_ready_pull_requests(
+    client: GitHubClient, repository: str, workspace: str, settings: Settings
+) -> None:
+    pull_requests = client.fetch_open_pull_requests_by_tag(
+        repository, settings.ai_ready_for_review
+    )
+
+    if not pull_requests:
+        print(f"No open pull requests with label {settings.ai_ready_for_review}.")
+        return
+
+    git = GitWorkspace(workspace)
+
+    for pull_request in pull_requests:
+        print(f"Reviewing #{pull_request.number} {pull_request.title}")
+
+        git.checkout_remote_branch(pull_request.head)
+        review = review_pull_request(pull_request, workspace)
+        if review is None:
+            continue
+
+        client.publish_review(pull_request.repository, pull_request.number, review)
+        _swap_review_label(
+            client, pull_request.repository, pull_request.number, settings
+        )
+
+        issue_number = _implemented_issue_number(pull_request.body)
+        if issue_number is not None:
+            _swap_review_label(client, repository, issue_number, settings)
+
+        print(pull_request.html_url)
+
+
+def _swap_review_label(
+    client: GitHubClient, repository: str, number: int, settings: Settings
+) -> None:
+    client.add_label(repository, number, settings.human_ready_for_review)
+    client.remove_label(repository, number, settings.ai_ready_for_review)
+
+
+def _implemented_issue_number(body: str | None) -> int | None:
+    """Return the issue number from an ``Implements #<number>`` pull request body."""
+    if not body:
+        return None
+    match = re.search(r"Implements #(\d+)", body)
+    if match is None:
+        return None
+    return int(match.group(1))

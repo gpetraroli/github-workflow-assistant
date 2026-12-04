@@ -1,4 +1,4 @@
-"""Git commands for implementing an issue from a base branch."""
+"""Git commands for implementing an issue and checking out a pull request branch."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ def _branch_name(issue_number: int, issue_title: str) -> str:
 
 
 class GitWorkspace:
-    """A local checkout where an issue is implemented and pushed."""
+    """A local checkout where an issue is implemented and a pull request branch is checked out."""
 
     def __init__(self, path: str) -> None:
         self._path = path
@@ -36,6 +36,15 @@ class GitWorkspace:
         self._run(["git", "merge", "--ff-only", f"origin/{base_branch}"])
         self._run(["git", "checkout", "-b", branch])
         return branch
+
+    def checkout_remote_branch(self, branch: str) -> None:
+        """Fetch ``branch`` from origin and check it out.
+
+        The commands are ``git fetch origin <branch>`` then
+        ``git checkout -B <branch> origin/<branch>``.
+        """
+        self._run(["git", "fetch", "origin", branch])
+        self._run(["git", "checkout", "-B", branch, f"origin/{branch}"])
 
     def has_commits_since(self, base_branch: str) -> bool:
         result = self._run(

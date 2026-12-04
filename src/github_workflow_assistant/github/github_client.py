@@ -6,7 +6,7 @@ import json
 import urllib.parse
 import urllib.request
 
-from github_workflow_assistant.github.models import Issue
+from github_workflow_assistant.github.models import Issue, PullRequest
 
 _API_ROOT = "https://api.github.com"
 _PER_PAGE = 100
@@ -31,6 +31,24 @@ class GitHubClient:
             for item in page
             if "pull_request" not in item
         ]
+
+    def fetch_open_pull_requests_by_tag(self, repository: str, tag: str) -> list[PullRequest]:
+        """Return open pull requests with ``tag``.
+
+        The issues list supplies the numbers. Each pull request is then loaded
+        so the head branch is known.
+        """
+        query = urllib.parse.urlencode(
+            {"state": "open", "per_page": _PER_PAGE, "labels": tag}
+        )
+        url = f"{self._repo(repository)}/issues?{query}"
+        numbers = [
+            item["number"]
+            for page in self._pages(url)
+            for item in page
+            if "pull_request" in item
+        ]
+        return [self._fetch_pull_request(repository, number) for number in numbers]
 
     def post_solution(
         self,
@@ -74,6 +92,14 @@ class GitHubClient:
         self.add_label(repository, payload["number"], label)
         return payload["html_url"]
 
+    def publish_review(self, repository: str, number: int, body: str) -> None:
+        """Post a comment review on a pull request. It does not approve or request changes."""
+        self._request(
+            f"{self._repo(repository)}/pulls/{number}/reviews",
+            method="POST",
+            payload={"body": body, "event": "COMMENT"},
+        )
+
     def add_label(self, repository: str, number: int, label: str) -> None:
         """Add a label to an issue or pull request."""
         self._request(
@@ -89,6 +115,10 @@ class GitHubClient:
             f"{self._repo(repository)}/issues/{number}/labels/{name}",
             method="DELETE",
         )
+
+    def _fetch_pull_request(self, repository: str, number: int) -> PullRequest:
+        payload, _ = self._request(f"{self._repo(repository)}/pulls/{number}")
+        return _to_pull_request(payload, repository)
 
     def _repo(self, repository: str) -> str:
         owner, name = repository.split("/", maxsplit=1)
@@ -150,4 +180,16 @@ def _to_issue(item: dict, repository: str) -> Issue:
         created_at=item.get("created_at") or "",
         updated_at=item.get("updated_at") or "",
         comments=item.get("comments") or 0,
+    )
+
+
+def _to_pull_request(item: dict, repository: str) -> PullRequest:
+    return PullRequest(
+        number=item["number"],
+        repository=repository,
+        title=item.get("title") or "",
+        body=item.get("body"),
+        html_url=item.get("html_url") or "",
+        head=item["head"]["ref"],
+        base=item["base"]["ref"],
     )
