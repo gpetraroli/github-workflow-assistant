@@ -1,5 +1,6 @@
 import argparse
 import re
+import time
 
 from github_workflow_assistant.claude import review_pull_request
 from github_workflow_assistant.cursor import analyze_issue, implement_issue
@@ -24,6 +25,15 @@ def main() -> None:
         required=True,
         help="Local checkout the agent reads.",
     )
+    parser.add_argument(
+        "--loop",
+        type=_positive_minutes,
+        metavar="MINUTES",
+        help=(
+            "Repeat the run, waiting this many minutes after each iteration "
+            "finishes."
+        ),
+    )
 
     args = parser.parse_args()
 
@@ -31,9 +41,45 @@ def main() -> None:
 
     client = GitHubClient(settings.github_token)
 
-    _analyze_ready_issues(client, args.repository, args.workspace, settings)
-    _implement_ready_issues(client, args.repository, args.workspace, settings)
-    _review_ready_pull_requests(client, args.repository, args.workspace, settings)
+    try:
+        while True:
+            _run(client, args.repository, args.workspace, settings)
+            if args.loop is None:
+                return
+            _wait_for_next_run(args.loop)
+    except KeyboardInterrupt:
+        print("\nStopped.")
+        raise SystemExit(0) from None
+
+
+def _positive_minutes(value: str) -> int:
+    try:
+        minutes = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            f"invalid minutes value: {value!r}"
+        ) from error
+    if minutes <= 0:
+        raise argparse.ArgumentTypeError("minutes must be a positive integer")
+    return minutes
+
+
+def _run(
+    client: GitHubClient, repository: str, workspace: str, settings: Settings
+) -> None:
+    _analyze_ready_issues(client, repository, workspace, settings)
+    _implement_ready_issues(client, repository, workspace, settings)
+    _review_ready_pull_requests(client, repository, workspace, settings)
+
+
+def _wait_for_next_run(minutes: int) -> None:
+    remaining = minutes * 60
+    while remaining > 0:
+        mins, secs = divmod(remaining, 60)
+        print(f"\rNext run in {mins:02d}:{secs:02d}", end="", flush=True)
+        time.sleep(1)
+        remaining -= 1
+    print()
 
 
 def _analyze_ready_issues(

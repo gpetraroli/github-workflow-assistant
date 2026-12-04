@@ -63,6 +63,12 @@ uv run github-workflow-assistant owner/name --workspace /path/to/checkout
 
 `owner/name` is the GitHub repository. `--workspace` is the local clone the agent reads and edits. Cursor must already trust that directory: open the checkout in Cursor and trust the folder before the first run. `settings.yaml` is loaded from the current directory, which can be different from the workspace.
 
+Pass `--loop MINUTES` to repeat the run. The wait starts when the current iteration finishes, then a countdown prints the time left until the next one. `MINUTES` must be a positive integer. Ctrl+C stops the loop.
+
+```bash
+uv run github-workflow-assistant owner/name --workspace /path/to/checkout --loop 15
+```
+
 ### Analysis
 
 Issues that are open and carry `ai_ready_for_analysis` are handled one by one. Pull requests are skipped. For each issue the tool runs:
