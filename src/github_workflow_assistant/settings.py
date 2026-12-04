@@ -13,10 +13,10 @@ class Settings:
     """Values read from settings.yaml."""
 
     github_token: str
-    ready_for_analysis: str
-    ready_for_solution_review: str
-    ready_for_development: str
-    ready_for_review: str
+    ai_ready_for_analysis: str
+    human_ready_for_solution_review: str
+    ai_ready_for_development: str
+    human_ready_for_review: str
     base_branch: str
 
 
@@ -28,9 +28,9 @@ def load_settings(path: Path | None = None) -> Settings:
 
     return Settings(
         github_token=loaded["github_token"],
-        ready_for_analysis=loaded["ready_for_analysis"],
-        ready_for_solution_review=loaded["ready_for_solution_review"],
-        ready_for_development=loaded["ready_for_development"],
-        ready_for_review=loaded["ready_for_review"],
+        ai_ready_for_analysis=loaded["ai_ready_for_analysis"],
+        human_ready_for_solution_review=loaded["human_ready_for_solution_review"],
+        ai_ready_for_development=loaded["ai_ready_for_development"],
+        human_ready_for_review=loaded["human_ready_for_review"],
         base_branch=loaded["base_branch"],
     )

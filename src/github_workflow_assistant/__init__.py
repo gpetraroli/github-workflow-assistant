@@ -36,10 +36,10 @@ def main() -> None:
 def _analyze_ready_issues(
     github_client: GitHubClient, repository: str, workspace: str, settings: Settings
 ) -> None:
-    issues = github_client.fetch_open_issues_by_tag(repository, settings.ready_for_analysis)
+    issues = github_client.fetch_open_issues_by_tag(repository, settings.ai_ready_for_analysis)
 
     if not issues:
-        print(f"No open issues with label {settings.ready_for_analysis}.")
+        print(f"No open issues with label {settings.ai_ready_for_analysis}.")
         return
 
     for issue in issues:
@@ -49,8 +49,8 @@ def _analyze_ready_issues(
             issue,
             github_client,
             workspace,
-            remove_tag=settings.ready_for_analysis,
-            add_tag=settings.ready_for_solution_review,
+            remove_tag=settings.ai_ready_for_analysis,
+            add_tag=settings.human_ready_for_solution_review,
         )
 
 
@@ -58,11 +58,11 @@ def _implement_ready_issues(
     client: GitHubClient, repository: str, workspace: str, settings: Settings
 ) -> None:
     issues = client.fetch_open_issues_by_tag(
-        repository, settings.ready_for_development
+        repository, settings.ai_ready_for_development
     )
 
     if not issues:
-        print(f"No open issues with label {settings.ready_for_development}.")
+        print(f"No open issues with label {settings.ai_ready_for_development}.")
         return
 
     git = GitWorkspace(workspace)
@@ -84,13 +84,13 @@ def _implement_ready_issues(
             body=f"Implements #{issue.number}.\n\n{issue.html_url}",
             head=branch,
             base=settings.base_branch,
-            label=settings.ready_for_review,
+            label=settings.human_ready_for_review,
         )
 
-        client.add_label(issue.repository, issue.number, settings.ready_for_review)
+        client.add_label(issue.repository, issue.number, settings.human_ready_for_review)
 
         client.remove_label(
-            issue.repository, issue.number, settings.ready_for_development
+            issue.repository, issue.number, settings.ai_ready_for_development
         )
 
         print(pull_request)
