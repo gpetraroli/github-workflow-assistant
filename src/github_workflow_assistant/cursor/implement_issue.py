@@ -3,25 +3,36 @@
 from __future__ import annotations
 
 import os
-import subprocess
+from collections.abc import Callable
 
 from github_workflow_assistant.github.github_client import GitHubClient
 from github_workflow_assistant.github.models import Issue
+from github_workflow_assistant.streaming import stream_subprocess
 
 
-def implement_issue(issue: Issue, client: GitHubClient, workspace: str) -> None:
+def implement_issue(
+    issue: Issue,
+    client: GitHubClient,
+    workspace: str,
+    *,
+    on_output: Callable[[str], None] | None = None,
+) -> None:
     """Implement an issue in ``workspace`` and commit the result.
 
     The agent edits the current branch and commits. It does not push or open
-    a pull request.
+    a pull request. ``on_output`` receives each line the agent writes. A
+    non-zero exit raises ``RuntimeError``.
     """
     comments = client.fetch_comments(issue)
     prompt = _prompt(issue, comments)
-    subprocess.run(
+    result = stream_subprocess(
         ["agent", "--workspace", workspace, "--yolo", "-p", prompt],
         env=os.environ.copy(),
-        stdout=subprocess.PIPE,
+        on_output=on_output,
     )
+    if result.returncode != 0:
+        detail = result.stderr.strip()
+        raise RuntimeError(detail or f"agent exited {result.returncode}")
 
 
 def _prompt(issue: Issue, comments: list[str]) -> str:

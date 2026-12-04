@@ -63,7 +63,9 @@ uv run github-workflow-assistant owner/name --workspace /path/to/checkout
 
 `owner/name` is the GitHub repository. `--workspace` is the local clone the agent reads and edits. Cursor must already trust that directory: open the checkout in Cursor and trust the folder before the first run. `settings.yaml` is loaded from the current directory, which can be different from the workspace.
 
-Pass `--loop MINUTES` to repeat the run. The wait starts when the current iteration finishes, then a countdown prints the time left until the next one. `MINUTES` must be a positive integer. Ctrl+C stops the loop.
+The command takes over the terminal. The header shows the repository, the workspace, the iteration, and how many items in each phase are done. The queue lists every issue and pull request found for this iteration, with a status of pending, running, done, or failed. The log shows agent, Claude, and git output as it arrives. The footer shows `running` during a pass. Ctrl+C restores the terminal and stops the command.
+
+Pass `--loop MINUTES` to repeat the run. The wait starts when the current iteration finishes, and the footer counts down the time left until the next one. `MINUTES` must be a positive integer. Ctrl+C stops the loop.
 
 ```bash
 uv run github-workflow-assistant owner/name --workspace /path/to/checkout --loop 15
@@ -77,7 +79,7 @@ Issues that are open and carry `ai_ready_for_analysis` are handled one by one. P
 agent --workspace <workspace> --yolo -p <prompt>
 ```
 
-The agent's reply is posted as a comment. The tool then adds `human_ready_for_solution_review` and removes `ai_ready_for_analysis`. The agent is instructed to inspect the repository and write only the solution. It does not push or open a pull request.
+The agent's reply is posted as a comment. The tool then adds `human_ready_for_solution_review` and removes `ai_ready_for_analysis`. The agent is instructed to inspect the repository and write only the solution. It does not push or open a pull request. If the agent exits with an error, the queue row is marked failed and `ai_ready_for_analysis` stays on the issue.
 
 Review that comment. When you want the change built, replace `human-ready-for-solution-review` with `ai-ready-for-development`.
 
@@ -92,7 +94,7 @@ Issues that are open and carry `ai_ready_for_development` are handled next. For 
 5. Opens a pull request into `base_branch` with the issue title, a body that links the issue, and the `ai_ready_for_review` label.
 6. Adds `ai_ready_for_review` to the issue and removes `ai_ready_for_development`.
 
-The pull request URL is printed when the issue is done.
+The pull request URL is shown on the queue row when the issue is done. If the agent exits with an error, the tool does not push or open a pull request, and `ai_ready_for_development` stays on the issue.
 
 The workspace checkout is left on the last issue branch the tool created. Start from a clean tree on the base branch so the fast-forward and the agent's commits are the only changes.
 
@@ -111,6 +113,6 @@ claude -p <prompt> --permission-mode bypassPermissions --output-format text
 4. Adds `human_ready_for_review` to the pull request and removes `ai_ready_for_review`.
 5. When the pull request body contains `Implements #<number>`, makes the same label swap on that issue.
 
-If Claude exits with an error or writes nothing, the tool prints the failure and leaves `ai_ready_for_review` in place.
+If Claude exits with an error or writes nothing, the queue row is marked failed and `ai_ready_for_review` stays in place.
 
 The review pass checks out each pull request branch, so start from a clean tree. The workspace checkout is left on the last pull request branch that was reviewed.

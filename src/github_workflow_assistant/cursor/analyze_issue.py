@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import os
-import subprocess
+from collections.abc import Callable
 
 from github_workflow_assistant.github.github_client import GitHubClient
 from github_workflow_assistant.github.models import Issue
+from github_workflow_assistant.streaming import stream_subprocess
 
 
 def analyze_issue(
@@ -16,20 +17,26 @@ def analyze_issue(
     *,
     remove_tag: str,
     add_tag: str,
+    on_output: Callable[[str], None] | None = None,
 ) -> str:
     """Analyze an issue and publish the proposed solution with the GitHub client.
 
     ``workspace`` is the local checkout the agent reads. The agent writes the
     solution. ``client`` posts it, adds ``add_tag``, and removes ``remove_tag``.
+    ``on_output`` receives each line the agent writes. A non-zero exit raises
+    ``RuntimeError`` and does not post a comment.
     """
     env = os.environ.copy()
     prompt = _prompt(issue)
-    result = subprocess.run(
+    result = stream_subprocess(
         ["agent", "--workspace", workspace, "--yolo", "-p", prompt],
         env=env,
-        stdout=subprocess.PIPE,
+        on_output=on_output,
     )
-    solution = result.stdout.decode().strip()
+    if result.returncode != 0:
+        detail = result.stderr.strip()
+        raise RuntimeError(detail or f"agent exited {result.returncode}")
+    solution = result.stdout.strip()
     client.post_solution(issue, solution, remove_tag=remove_tag, add_tag=add_tag)
     return solution
 

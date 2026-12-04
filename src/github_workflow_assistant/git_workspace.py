@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from collections.abc import Callable
 
 
 def _branch_name(issue_number: int, issue_title: str) -> str:
@@ -18,8 +19,11 @@ def _branch_name(issue_number: int, issue_title: str) -> str:
 class GitWorkspace:
     """A local checkout where an issue is implemented and a pull request branch is checked out."""
 
-    def __init__(self, path: str) -> None:
+    def __init__(
+        self, path: str, *, on_output: Callable[[str], None] | None = None
+    ) -> None:
         self._path = path
+        self._on_output = on_output
 
     def start_issue_branch(
         self, issue_number: int, issue_title: str, base_branch: str
@@ -47,10 +51,7 @@ class GitWorkspace:
         self._run(["git", "checkout", "-B", branch, f"origin/{branch}"])
 
     def has_commits_since(self, base_branch: str) -> bool:
-        result = self._run(
-            ["git", "rev-list", "--count", f"{base_branch}..HEAD"],
-            capture=True,
-        )
+        result = self._run(["git", "rev-list", "--count", f"{base_branch}..HEAD"])
         return int(result.stdout.strip() or "0") > 0
 
     def push(self, branch: str, token: str) -> None:
@@ -65,13 +66,30 @@ class GitWorkspace:
         self,
         args: list[str],
         *,
-        capture: bool = False,
         env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            args,
-            cwd=self._path,
-            capture_output=capture,
-            text=True,
-            env=env,
-        )
+        try:
+            result = subprocess.run(
+                args,
+                cwd=self._path,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                check=True,
+            )
+        except subprocess.CalledProcessError as error:
+            self._emit(error.stdout)
+            self._emit(error.stderr)
+            raise
+        self._emit(result.stdout)
+        self._emit(result.stderr)
+        return result
+
+    def _emit(self, text: str | None) -> None:
+        if self._on_output is None or not text:
+            return
+        for line in text.splitlines():
+            if line:
+                self._on_output(line)

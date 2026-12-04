@@ -3,19 +3,26 @@
 from __future__ import annotations
 
 import os
-import subprocess
+from collections.abc import Callable
 
 from github_workflow_assistant.github.models import PullRequest
+from github_workflow_assistant.streaming import stream_subprocess
 
 
-def review_pull_request(pull_request: PullRequest, workspace: str) -> str | None:
-    """Return Claude's review of ``pull_request``, or None when the run fails.
+def review_pull_request(
+    pull_request: PullRequest,
+    workspace: str,
+    *,
+    on_output: Callable[[str], None] | None = None,
+) -> str:
+    """Return Claude's review of ``pull_request``.
 
-    The review is the process stdout. Claude does not post to GitHub. A
-    non-zero exit or an empty reply prints a failure and returns None.
+    The review is the process stdout. Claude does not post to GitHub.
+    ``on_output`` receives each line Claude writes. A non-zero exit or an
+    empty reply raises ``RuntimeError``.
     """
     prompt = _prompt(pull_request)
-    result = subprocess.run(
+    result = stream_subprocess(
         [
             "claude",
             "-p",
@@ -27,18 +34,16 @@ def review_pull_request(pull_request: PullRequest, workspace: str) -> str | None
         ],
         cwd=workspace,
         env=os.environ.copy(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        on_output=on_output,
     )
-    review = result.stdout.decode().strip()
+    review = result.stdout.strip()
     if result.returncode != 0 or not review:
-        detail = result.stderr.decode().strip()
+        detail = result.stderr.strip()
         if result.returncode != 0:
             message = detail or f"exit {result.returncode}"
         else:
             message = "Claude wrote an empty review"
-        print(f"Review failed for #{pull_request.number}: {message}")
-        return None
+        raise RuntimeError(message)
     return review
 
 

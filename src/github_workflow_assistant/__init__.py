@@ -1,12 +1,15 @@
 import argparse
 import re
-import time
+import subprocess
+from collections.abc import Callable
 
 from github_workflow_assistant.claude import review_pull_request
 from github_workflow_assistant.cursor import analyze_issue, implement_issue
 from github_workflow_assistant.git_workspace import GitWorkspace
 from github_workflow_assistant.github import GitHubClient
+from github_workflow_assistant.github.models import Issue, PullRequest
 from github_workflow_assistant.settings import Settings, load_settings
+from github_workflow_assistant.tui import WorkItem, WorkflowScreen
 
 __all__ = ["GitHubClient", "main"]
 
@@ -41,14 +44,18 @@ def main() -> None:
 
     client = GitHubClient(settings.github_token)
 
+    iteration = 0
     try:
-        while True:
-            _run(client, args.repository, args.workspace, settings)
-            if args.loop is None:
-                return
-            _wait_for_next_run(args.loop)
+        with WorkflowScreen(args.repository, args.workspace) as screen:
+            while True:
+                iteration += 1
+                screen.start_iteration(iteration)
+                _run(client, args.repository, args.workspace, settings, screen)
+                if args.loop is None:
+                    return
+                screen.wait(args.loop * 60)
     except KeyboardInterrupt:
-        print("\nStopped.")
+        print("Stopped.")
         raise SystemExit(0) from None
 
 
@@ -65,117 +72,151 @@ def _positive_minutes(value: str) -> int:
 
 
 def _run(
-    client: GitHubClient, repository: str, workspace: str, settings: Settings
+    client: GitHubClient,
+    repository: str,
+    workspace: str,
+    settings: Settings,
+    screen: WorkflowScreen,
 ) -> None:
-    _analyze_ready_issues(client, repository, workspace, settings)
-    _implement_ready_issues(client, repository, workspace, settings)
-    _review_ready_pull_requests(client, repository, workspace, settings)
-
-
-def _wait_for_next_run(minutes: int) -> None:
-    remaining = minutes * 60
-    while remaining > 0:
-        mins, secs = divmod(remaining, 60)
-        print(f"\rNext run in {mins:02d}:{secs:02d}", end="", flush=True)
-        time.sleep(1)
-        remaining -= 1
-    print()
+    analysis = client.fetch_open_issues_by_tag(
+        repository, settings.ai_ready_for_analysis
+    )
+    implementation = client.fetch_open_issues_by_tag(
+        repository, settings.ai_ready_for_development
+    )
+    reviews = client.fetch_open_pull_requests_by_tag(
+        repository, settings.ai_ready_for_review
+    )
+    screen.set_items(
+        [WorkItem("analysis", issue.number, issue.title) for issue in analysis]
+        + [
+            WorkItem("implementation", issue.number, issue.title)
+            for issue in implementation
+        ]
+        + [
+            WorkItem("review", pull_request.number, pull_request.title)
+            for pull_request in reviews
+        ]
+    )
+    _analyze_ready_issues(client, analysis, workspace, settings, screen)
+    _implement_ready_issues(client, implementation, workspace, settings, screen)
+    _review_ready_pull_requests(
+        client, reviews, repository, workspace, settings, screen
+    )
 
 
 def _analyze_ready_issues(
-    github_client: GitHubClient, repository: str, workspace: str, settings: Settings
+    github_client: GitHubClient,
+    issues: list[Issue],
+    workspace: str,
+    settings: Settings,
+    screen: WorkflowScreen,
 ) -> None:
-    issues = github_client.fetch_open_issues_by_tag(repository, settings.ai_ready_for_analysis)
-
-    if not issues:
-        print(f"No open issues with label {settings.ai_ready_for_analysis}.")
-        return
-
     for issue in issues:
-        print(f"Analyzing #{issue.number} {issue.title}")
 
-        analyze_issue(
-            issue,
-            github_client,
-            workspace,
-            remove_tag=settings.ai_ready_for_analysis,
-            add_tag=settings.human_ready_for_solution_review,
-        )
+        def analyze(issue: Issue = issue) -> str:
+            analyze_issue(
+                issue,
+                github_client,
+                workspace,
+                remove_tag=settings.ai_ready_for_analysis,
+                add_tag=settings.human_ready_for_solution_review,
+                on_output=screen.write,
+            )
+            return issue.html_url
+
+        _watch(screen, "analysis", issue.number, analyze)
 
 
 def _implement_ready_issues(
-    client: GitHubClient, repository: str, workspace: str, settings: Settings
+    client: GitHubClient,
+    issues: list[Issue],
+    workspace: str,
+    settings: Settings,
+    screen: WorkflowScreen,
 ) -> None:
-    issues = client.fetch_open_issues_by_tag(
-        repository, settings.ai_ready_for_development
-    )
-
-    if not issues:
-        print(f"No open issues with label {settings.ai_ready_for_development}.")
-        return
-
-    git = GitWorkspace(workspace)
+    git = GitWorkspace(workspace, on_output=screen.write)
 
     for issue in issues:
-        print(f"Implementing #{issue.number} {issue.title}")
 
-        branch = git.start_issue_branch(
-            issue.number, issue.title, settings.base_branch
-        )
+        def implement(issue: Issue = issue) -> str:
+            branch = git.start_issue_branch(
+                issue.number, issue.title, settings.base_branch
+            )
+            implement_issue(issue, client, workspace, on_output=screen.write)
+            git.push(branch, settings.github_token)
+            pull_request_url = client.create_pull_request(
+                issue.repository,
+                title=issue.title,
+                body=f"Implements #{issue.number}.\n\n{issue.html_url}",
+                head=branch,
+                base=settings.base_branch,
+                label=settings.ai_ready_for_review,
+            )
+            client.add_label(
+                issue.repository, issue.number, settings.ai_ready_for_review
+            )
+            client.remove_label(
+                issue.repository, issue.number, settings.ai_ready_for_development
+            )
+            return pull_request_url
 
-        implement_issue(issue, client, workspace)
-
-        git.push(branch, settings.github_token)
-
-        pull_request = client.create_pull_request(
-            issue.repository,
-            title=issue.title,
-            body=f"Implements #{issue.number}.\n\n{issue.html_url}",
-            head=branch,
-            base=settings.base_branch,
-            label=settings.ai_ready_for_review,
-        )
-
-        client.add_label(issue.repository, issue.number, settings.ai_ready_for_review)
-
-        client.remove_label(
-            issue.repository, issue.number, settings.ai_ready_for_development
-        )
-
-        print(pull_request)
+        _watch(screen, "implementation", issue.number, implement)
 
 
 def _review_ready_pull_requests(
-    client: GitHubClient, repository: str, workspace: str, settings: Settings
+    client: GitHubClient,
+    pull_requests: list[PullRequest],
+    repository: str,
+    workspace: str,
+    settings: Settings,
+    screen: WorkflowScreen,
 ) -> None:
-    pull_requests = client.fetch_open_pull_requests_by_tag(
-        repository, settings.ai_ready_for_review
-    )
-
-    if not pull_requests:
-        print(f"No open pull requests with label {settings.ai_ready_for_review}.")
-        return
-
-    git = GitWorkspace(workspace)
+    git = GitWorkspace(workspace, on_output=screen.write)
 
     for pull_request in pull_requests:
-        print(f"Reviewing #{pull_request.number} {pull_request.title}")
 
-        git.checkout_remote_branch(pull_request.head)
-        review = review_pull_request(pull_request, workspace)
-        if review is None:
-            continue
+        def review(pull_request: PullRequest = pull_request) -> str:
+            git.checkout_remote_branch(pull_request.head)
+            body = review_pull_request(
+                pull_request, workspace, on_output=screen.write
+            )
+            client.publish_review(
+                pull_request.repository, pull_request.number, body
+            )
+            _swap_review_label(
+                client, pull_request.repository, pull_request.number, settings
+            )
+            issue_number = _implemented_issue_number(pull_request.body)
+            if issue_number is not None:
+                _swap_review_label(client, repository, issue_number, settings)
+            return pull_request.html_url
 
-        client.publish_review(pull_request.repository, pull_request.number, review)
-        _swap_review_label(
-            client, pull_request.repository, pull_request.number, settings
-        )
+        _watch(screen, "review", pull_request.number, review)
 
-        issue_number = _implemented_issue_number(pull_request.body)
-        if issue_number is not None:
-            _swap_review_label(client, repository, issue_number, settings)
 
-        print(pull_request.html_url)
+def _watch(
+    screen: WorkflowScreen, phase: str, number: int, action: Callable[[], str]
+) -> None:
+    """Mark one queue row running, then done or failed."""
+    screen.begin(phase, number)
+    try:
+        detail = action()
+    except Exception as error:
+        screen.fail(phase, number, _failure_detail(error))
+        return
+    screen.succeed(phase, number, detail)
+
+
+def _failure_detail(error: Exception) -> str:
+    if isinstance(error, subprocess.CalledProcessError):
+        command = error.cmd
+        rendered = " ".join(command) if isinstance(command, list) else str(command)
+        output = (error.stderr or error.stdout or "").strip()
+        first = output.splitlines()[0] if output else f"exit {error.returncode}"
+        return f"{rendered}: {first}"
+    message = str(error).strip()
+    return message or error.__class__.__name__
 
 
 def _swap_review_label(
